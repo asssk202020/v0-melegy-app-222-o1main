@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { useAuth } from '@/lib/contexts/AuthContext'
+import { authClient } from '@/lib/auth-client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toast } from 'sonner'
@@ -25,7 +25,7 @@ declare global {
 
 export default function SignupPage() {
   const router = useRouter()
-  const { signUp, signInWithGoogle, loading, error } = useAuth()
+  const [isLoading, setIsLoading] = useState(false)
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
@@ -77,42 +77,57 @@ export default function SignupPage() {
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault()
     setValidationError('')
+    setIsLoading(true)
 
     // Validation
     if (!formData.email || !formData.password) {
       setValidationError('البريد الإلكتروني وكلمة المرور مطلوبان')
+      setIsLoading(false)
       return
     }
 
     if (formData.password.length < 6) {
       setValidationError('كلمة المرور يجب أن تكون على الأقل 6 أحرف')
+      setIsLoading(false)
       return
     }
 
     if (formData.password !== formData.confirmPassword) {
       setValidationError('كلمات المرور غير متطابقة')
+      setIsLoading(false)
       return
     }
 
     try {
-      await signUp(
-        formData.email,
-        formData.password,
-        formData.firstName || undefined,
-        formData.lastName || undefined
-      )
+      console.log('[v0] Starting signup for:', formData.email)
+      const result = await authClient.signUp.email({
+        email: formData.email,
+        password: formData.password,
+        name: `${formData.firstName || ''} ${formData.lastName || ''}`.trim(),
+      })
+
+      if (result.error) {
+        throw new Error(result.error.message || 'فشل إنشاء الحساب')
+      }
+
+      console.log('[v0] Signup successful')
       toast.success('تم إنشاء الحساب بنجاح')
       router.push('/')
+      router.refresh()
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : error || 'فشل إنشاء الحساب'
+      const errorMessage = err instanceof Error ? err.message : 'فشل إنشاء الحساب'
+      console.error('[v0] Signup error:', errorMessage)
       setValidationError(errorMessage)
       toast.error(errorMessage)
+    } finally {
+      setIsLoading(false)
     }
   }
 
   const handleGoogleCallback = async (response: any) => {
     try {
       setValidationError('')
+      setIsLoading(true)
       
       // Decode the JWT token to get user info
       const token = response.credential
@@ -128,21 +143,43 @@ export default function SignupPage() {
 
       console.log('[v0] Google callback received:', decoded)
 
-      // Sign in with Google
-      await signInWithGoogle(
-        decoded.sub,
-        decoded.email,
-        decoded.given_name,
-        decoded.family_name
-      )
+      // Sign in with Google using authClient
+      const result = await authClient.signIn.social({
+        provider: 'google',
+        callbackURL: '/',
+      }, {
+        onSuccess: () => {
+          toast.success('تم تسجيل الدخول بنجاح عبر Gmail')
+          router.push('/')
+          router.refresh()
+        },
+        onError: (err) => {
+          throw new Error(err?.error?.message || 'فشل تسجيل الدخول عبر Gmail')
+        },
+      })
 
-      toast.success('تم إنشاء الحساب بنجاح عبر Google')
+      // Alternative: Direct API call for Gmail
+      await fetch('/api/auth/google/callback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          googleId: decoded.sub,
+          email: decoded.email,
+          firstName: decoded.given_name,
+          lastName: decoded.family_name,
+        }),
+      })
+
+      toast.success('تم إنشاء الحساب بنجاح عبر Gmail')
       router.push('/')
+      router.refresh()
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'فشل إنشاء الحساب عبر Google'
+      const errorMessage = err instanceof Error ? err.message : 'فشل إنشاء الحساب عبر Gmail'
       setValidationError(errorMessage)
       toast.error(errorMessage)
       console.error('[v0] Google signup error:', err)
+    } finally {
+      setIsLoading(false)
     }
   }
 
@@ -172,7 +209,7 @@ export default function SignupPage() {
                   placeholder="أحمد"
                   value={formData.firstName}
                   onChange={handleChange}
-                  disabled={loading}
+                  disabled={isLoading}
                 />
               </div>
               <div>
@@ -185,7 +222,7 @@ export default function SignupPage() {
                   placeholder="محمد"
                   value={formData.lastName}
                   onChange={handleChange}
-                  disabled={loading}
+                  disabled={isLoading}
                 />
               </div>
             </div>
@@ -200,7 +237,7 @@ export default function SignupPage() {
                 placeholder="example@mail.com"
                 value={formData.email}
                 onChange={handleChange}
-                disabled={loading}
+                disabled={isLoading}
                 required
               />
             </div>
@@ -215,7 +252,7 @@ export default function SignupPage() {
                 placeholder="••••••••"
                 value={formData.password}
                 onChange={handleChange}
-                disabled={loading}
+                disabled={isLoading}
                 required
               />
             </div>
@@ -230,23 +267,23 @@ export default function SignupPage() {
                 placeholder="••••••••"
                 value={formData.confirmPassword}
                 onChange={handleChange}
-                disabled={loading}
+                disabled={isLoading}
                 required
               />
             </div>
 
-            {(error || validationError) && (
+            {validationError && (
               <div className="p-3 bg-red-500/10 border border-red-500/30 rounded text-red-600 text-sm">
-                {validationError || error}
+                {validationError}
               </div>
             )}
 
             <Button
               type="submit"
               className="w-full"
-              disabled={loading}
+              disabled={isLoading}
             >
-              {loading ? 'جاري إنشاء الحساب...' : 'إنشاء الحساب'}
+              {isLoading ? 'جاري إنشاء الحساب...' : 'إن��اء الحساب'}
             </Button>
           </form>
 
@@ -265,8 +302,15 @@ export default function SignupPage() {
           <Button
             type="button"
             variant="outline"
-            className="w-full hidden"
-            disabled={loading}
+            className="w-full mt-2 hidden"
+            disabled={isLoading}
+            onClick={() => {
+              const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID
+              const redirectUri = `${window.location.origin}/api/auth/google/callback`
+              const scope = 'openid email profile'
+              const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}`
+              window.location.href = authUrl
+            }}
           >
             <svg className="w-5 h-5 ml-2" viewBox="0 0 24 24">
               <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -274,7 +318,7 @@ export default function SignupPage() {
               <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
               <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
             </svg>
-            إنشاء حساب عبر Google
+            إنشاء حساب عبر Gmail
           </Button>
 
           <div className="text-center mt-6">
