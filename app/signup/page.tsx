@@ -272,9 +272,9 @@ export default function SignupPage() {
               />
             </div>
 
-            {(error || validationError) && (
+            {validationError && (
               <div className="p-3 bg-red-500/10 border border-red-500/30 rounded text-red-600 text-sm">
-                {validationError || error}
+                {validationError}
               </div>
             )}
 
