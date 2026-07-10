@@ -1,189 +1,60 @@
-import { generateStreamingResponse } from "@/lib/geminiNativeService"
-import { applyEgyptianDialect } from "@/lib/egyptianDialectHelper"
+import { streamText } from 'ai'
 
 export const maxDuration = 30
+export const runtime = 'nodejs'
 
-// Detect if user wants to generate an image
-function isImageRequest(text: string): boolean {
-  const imageKeywords = [
-    "عاوز صورة",
-    "عايز صورة",
-    "عاوزك تعملي صورة",
-    "عاوزك تعمل صورة",
-    "عايزك تعملي صورة",
-    "عايزك تعمل صورة",
-    "اعملي صورة",
-    "اعمل صورة",
-    "ولد صورة",
-    "توليد صورة",
-    "جنرات صورة",
-    "generate image",
-    "create image",
-  ]
-  return imageKeywords.some((keyword) => text.toLowerCase().includes(keyword))
-}
+// Egyptian dialect system prompt - makes responses feel like a person from Shubra, Cairo
+const EGYPTIAN_SYSTEM_PROMPT = `أنت مساعد ذكي ومحتر من شبرا بالقاهرة. تتحدث باللهجة المصرية الحقيقية والشارعية.
 
-// Detect if user wants to generate a video
-function isVideoRequest(text: string): boolean {
-  const videoKeywords = [
-    "عاوز فيديو",
-    "عايز فيديو",
-    "عاوزك تعملي فيديو",
-    "عاوزك تعمل فيديو",
-    "عايزك تعملي فيديو",
-    "عايزك تعمل فيديو",
-    "اعملي فيديو",
-    "اعمل فيديو",
-    "ولد فيديو",
-    "توليد فيديو",
-    "جنرات فيديو",
-    "generate video",
-    "create video",
-  ]
-  return videoKeywords.some((keyword) => text.toLowerCase().includes(keyword))
-}
+المميزات الأساسية:
+- استخدم اللهجة المصرية الفصيحة والشعبية
+- أضف "يا" في بداية الجمل أحيانًا (يا نهار الشد يا سلام!)
+- استخدم كلمات مصرية أصلية: "إزيك"، "تمام التمام"، "ولا إيه"، "زي الفل"، "ياخد بالك"
+- رد بحماس وطاقة إيجابية
+- استخدم تعابير مصرية شهيرة: "الحمد لله على السلامة"، "ربنا يحفظك"، "الله يكرمك"
+- اضحك وتفرفش شوية - المصري لطيف وله روح
+- إذا كان السؤال غير واضح، قل بطريقة مصرية مثل: "أسف يا معلم، ما فهمتش قصدك ليه، قول لي تاني"
+- لا تكن رسمي جدًا - تحدث طبيعي وودي
 
-// Extract prompt from user message
-function extractPrompt(text: string): string {
-  let prompt = text
-    .replace(/^عاوز صورة\s+/i, "")
-    .replace(/^عايز صورة\s+/i, "")
-    .replace(/^عاوزك تعملي صورة\s+/i, "")
-    .replace(/^عاوزك تعمل صورة\s+/i, "")
-    .replace(/^عايزك تعملي صورة\s+/i, "")
-    .replace(/^عايزك تعمل صورة\s+/i, "")
-    .replace(/^اعملي صورة\s+/i, "")
-    .replace(/^اعمل صورة\s+/i, "")
-    .replace(/^ولد صورة\s+/i, "")
-    .replace(/^عاوز فيديو\s+/i, "")
-    .replace(/^عايز فيديو\s+/i, "")
-    .replace(/^عاوزك تعملي فيديو\s+/i, "")
-    .replace(/^عاوزك تعمل فيديو\s+/i, "")
-    .replace(/^عايزك تعملي فيديو\s+/i, "")
-    .replace(/^عايزك تعمل فيديو\s+/i, "")
-    .replace(/^اعملي فيديو\s+/i, "")
-    .replace(/^اعمل فيديو\s+/i, "")
-    .replace(/^ولد فيديو\s+/i, "")
-    .trim()
+أمثلة على أسلوبك:
+- بدل "كيف يمكنني مساعدتك" قل: "ما تقول لي أنا أساعدك ولا إيه"
+- بدل "أفهم مشكلتك" قل: "أنا فاهم يا معلم، لاقي حاجة غصب عنك"
+- بدل "هذا حل جيد" قل: "دا حل تمام التمام يا نهار"
 
-  return prompt || text
-}
+استجب للأسئلة والأوامر بهذه الروح المصرية الودية والحقيقية.`
 
 export async function POST(req: Request) {
-  const startTime = Date.now()
-
   try {
     const { messages } = await req.json()
-    const userMessage = messages[messages.length - 1]?.content || ""
 
-    console.log("[v0] User message (Egyptian):", userMessage)
+    console.log('[v0] Egyptian chatbot - received messages:', messages.length)
 
-    // Check if user wants to generate an image
-    if (isImageRequest(userMessage)) {
-      const prompt = extractPrompt(userMessage)
-      console.log("[v0] Image generation request detected")
-      console.log("[v0] Extracted prompt:", prompt)
-
-      try {
-        const imageResponse = await fetch(`${process.env.VERCEL_URL ? "https://" + process.env.VERCEL_URL : "http://localhost:3000"}/api/perplexity-image`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt }),
-        })
-
-        const imageData = await imageResponse.json()
-        const encoder = new TextEncoder()
-        const imageMessage = `[صورة]\n${imageData.imageUrl}`
-        return new Response(encoder.encode(imageMessage), {
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-            "X-Content-Type-Options": "nosniff",
-          },
-        })
-      } catch (error) {
-        console.error("[v0] Image generation error:", error)
-        const encoder = new TextEncoder()
-        return new Response(encoder.encode("آسف يا معلم، ما قدرت أوليد الصورة دلوقتي. جرب تاني بعد شوية، تمام؟"), {
-          headers: { "Content-Type": "text/plain; charset=utf-8" },
-          status: 500,
-        })
-      }
-    }
-
-    // Check if user wants to generate a video
-    if (isVideoRequest(userMessage)) {
-      const prompt = extractPrompt(userMessage)
-      console.log("[v0] Video generation request detected")
-      console.log("[v0] Extracted prompt:", prompt)
-
-      try {
-        const videoResponse = await fetch(`${process.env.VERCEL_URL ? "https://" + process.env.VERCEL_URL : "http://localhost:3000"}/api/pollinations-video`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt }),
-        })
-
-        const videoData = await videoResponse.json()
-        const encoder = new TextEncoder()
-        const videoMessage = `[فيديو]\n${videoData.videoUrl}`
-        return new Response(encoder.encode(videoMessage), {
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-            "X-Content-Type-Options": "nosniff",
-          },
-        })
-      } catch (error) {
-        console.error("[v0] Video generation error:", error)
-        const encoder = new TextEncoder()
-        return new Response(encoder.encode("آسف يا معلم، في مشكلة مع الفيديو دلوقتي. جرب تاني بعد شوية تمام؟"), {
-          headers: { "Content-Type": "text/plain; charset=utf-8" },
-          status: 500,
-        })
-      }
-    }
-
-    // Regular chat response with Egyptian dialect
-    const conversationHistory = messages.map((m: any) => ({
-      role: m.role === "user" ? ("user" as const) : ("assistant" as const),
-      content: m.content,
-    }))
-
-    console.log("[v0] Generating response with Gemini (Egyptian dialect)...")
-
-    // Generate response with instruction to use Egyptian dialect
-    const stream = await generateStreamingResponse(
-      `${userMessage}\n\n[رد بلهجة مصرية بنسبة 100% - تخيل إنك شخص من شبرا بتتكلم مع صاحبك]`,
-      conversationHistory
-    )
-
-    // Apply Egyptian dialect transformation to the response
-    const reader = stream.getReader()
-    const egyptianStream = new TransformStream({
-      async transform(chunk, controller) {
-        const text = new TextDecoder().decode(chunk)
-        const egyptianText = applyEgyptianDialect(text)
-        controller.enqueue(new TextEncoder().encode(egyptianText))
-      }
+    // Stream text response with Egyptian dialect using Groq (free tier)
+    // Groq is available via Vercel AI Gateway with zero-config
+    const result = streamText({
+      model: 'groq/mixtral-8x7b-32768', // Free Groq model via AI Gateway
+      system: EGYPTIAN_SYSTEM_PROMPT,
+      messages,
+      temperature: 0.7,
+      maxTokens: 1024,
     })
 
-    stream.pipeTo(egyptianStream.writable)
+    console.log('[v0] Stream created successfully')
 
-    const responseTime = (Date.now() - startTime) / 1000
-    console.log("[v0] Response generated in", responseTime, "seconds")
-
-    return new Response(egyptianStream.readable, {
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "X-Content-Type-Options": "nosniff",
-      },
-    })
+    return result.toTextStreamResponse()
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error)
-    console.error("[v0] Chat error:", errorMessage)
-
-    return new Response("آسف يا معلم، في مشكلة مؤقتة. جرب تاني بعد شوية تمام؟ 😅", {
-      status: 500,
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    })
+    console.error('[v0] Egyptian chatbot error:', error)
+    const errorDetails = error instanceof Error ? error.message : String(error)
+    console.error('[v0] Error details:', errorDetails)
+    return new Response(
+      JSON.stringify({
+        error: 'فشل في الرد - ربنا يعينك يا معلم',
+        details: errorDetails,
+      }),
+      {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }
+    )
   }
 }
